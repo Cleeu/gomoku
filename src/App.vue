@@ -10,6 +10,7 @@
           <option value="easy">简单 (Easy)</option>
           <option value="hard">困难 (Hard)</option>
           <option value="nightmare">噩梦 (Nightmare)</option>
+          <option value="hell">地狱 (Hell)</option>
         </select>
       </div>
       

@@ -85,18 +85,17 @@ export function getBestMove(board, difficulty) {
   let bestScore = -1;
   let bestMoves = [];
 
-  // Check if board is empty
-  let isEmpty = true;
+  // Check how many pieces are on the board
+  let pieceCount = 0;
   for (let i = 0; i < BOARD_SIZE; i++) {
     for (let j = 0; j < BOARD_SIZE; j++) {
       if (board[i][j] !== EMPTY) {
-        isEmpty = false;
-        break;
+        pieceCount++;
       }
     }
-    if (!isEmpty) break;
   }
-  if (isEmpty) return { r: Math.floor(BOARD_SIZE / 2), c: Math.floor(BOARD_SIZE / 2) };
+  
+  if (pieceCount === 0) return { r: Math.floor(BOARD_SIZE / 2), c: Math.floor(BOARD_SIZE / 2) };
 
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
@@ -122,8 +121,8 @@ export function getBestMove(board, difficulty) {
           else if (aiScore >= 10000) score = 90000;
           else if (playerScore >= 10000) score = 80000;
           else score = aiScore * 1.2 + playerScore; // Favor AI attack slightly
-        } else if (difficulty === 'nightmare') {
-          // Nightmare logic is handled below using minimax, but we need this heuristic loop to generate candidates.
+        } else if (difficulty === 'nightmare' || difficulty === 'hell') {
+          // Nightmare and Hell logic is handled below using minimax, but we need this heuristic loop to generate candidates.
           score = aiScore * 1.5 + playerScore;
         }
 
@@ -138,7 +137,21 @@ export function getBestMove(board, difficulty) {
   }
 
   if (difficulty === 'nightmare' && bestMoves.length > 0) {
-    return getNightmareMove(board, WHITE);
+    // 动态调整噩梦深度，开局（棋子少于4个）时不需要深搜
+    let depth = pieceCount <= 4 ? 1 : 3;
+    return getAdvancedMove(board, WHITE, depth, 10);
+  } else if (difficulty === 'hell' && bestMoves.length > 0) {
+    // 动态调整地狱深度，根据用户建议：前4步深度2，5-10步深度4，10步后全开（深度5）
+    let depth = 2;
+    let candidates = 8;
+    if (pieceCount > 4 && pieceCount <= 10) {
+      depth = 4;
+      candidates = 10;
+    } else if (pieceCount > 10) {
+      depth = 5;
+      candidates = 12;
+    }
+    return getAdvancedMove(board, WHITE, depth, candidates);
   }
 
   // Pick random among best moves
@@ -171,29 +184,26 @@ export function checkWin(board, r, c, role) {
   return false;
 }
 
-function getNightmareMove(board, role) {
+function getAdvancedMove(board, role, depth, maxCandidates) {
   let bestScore = -Infinity;
   let bestMove = null;
   let alpha = -Infinity;
   let beta = Infinity;
 
   // 1. Generate top candidate moves using heuristic
-  let candidates = generateCandidates(board);
+  let candidates = generateCandidates(board, maxCandidates, true);
   
   if (candidates.length === 0) return null;
   
-  // If there is an immediate win or forced block, take it immediately to save time.
-  for (let move of candidates) {
-    if (move.aiScore >= 100000) return move;
-  }
-  for (let move of candidates) {
-    if (move.playerScore >= 100000) return move;
+  // If there is an immediate win, take it immediately
+  if (candidates.length === 1 && candidates[0].aiScore >= 100000) {
+    return candidates[0];
   }
 
-  // 2. Run minimax with depth 3 (AI, Player, AI)
+  // 2. Run minimax with depth
   for (let move of candidates) {
     board[move.r][move.c] = role;
-    let score = minimax(board, 2, alpha, beta, false, move.r, move.c);
+    let score = minimax(board, depth, alpha, beta, false, move.r, move.c, maxCandidates);
     board[move.r][move.c] = EMPTY;
     
     if (score > bestScore) {
@@ -206,24 +216,24 @@ function getNightmareMove(board, role) {
   return bestMove || candidates[0];
 }
 
-function minimax(board, depth, alpha, beta, isMaximizing, lastR, lastC) {
+function minimax(board, depth, alpha, beta, isMaximizing, lastR, lastC, maxCandidates) {
   let lastRole = isMaximizing ? BLACK : WHITE;
   if (checkWin(board, lastR, lastC, lastRole)) {
     return isMaximizing ? -1000000 - depth : 1000000 + depth;
   }
   
   if (depth === 0) {
-    return evaluateBoardState(board);
+    return evaluateBoardState(board, maxCandidates);
   }
 
-  let candidates = generateCandidates(board);
+  let candidates = generateCandidates(board, maxCandidates, isMaximizing);
   if (candidates.length === 0) return 0; // Draw
 
   if (isMaximizing) {
     let maxEval = -Infinity;
     for (let move of candidates) {
       board[move.r][move.c] = WHITE;
-      let evalScore = minimax(board, depth - 1, alpha, beta, false, move.r, move.c);
+      let evalScore = minimax(board, depth - 1, alpha, beta, false, move.r, move.c, maxCandidates);
       board[move.r][move.c] = EMPTY;
       maxEval = Math.max(maxEval, evalScore);
       alpha = Math.max(alpha, evalScore);
@@ -234,7 +244,7 @@ function minimax(board, depth, alpha, beta, isMaximizing, lastR, lastC) {
     let minEval = Infinity;
     for (let move of candidates) {
       board[move.r][move.c] = BLACK;
-      let evalScore = minimax(board, depth - 1, alpha, beta, true, move.r, move.c);
+      let evalScore = minimax(board, depth - 1, alpha, beta, true, move.r, move.c, maxCandidates);
       board[move.r][move.c] = EMPTY;
       minEval = Math.min(minEval, evalScore);
       beta = Math.min(beta, evalScore);
@@ -244,15 +254,22 @@ function minimax(board, depth, alpha, beta, isMaximizing, lastR, lastC) {
   }
 }
 
-function generateCandidates(board) {
+function generateCandidates(board, maxCandidates = 10, isMaximizing = null) {
   let moves = [];
+  let center = Math.floor(BOARD_SIZE / 2);
+  
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
       if (board[r][c] === EMPTY) {
         if (hasAdjacent(board, r, c)) {
           let aiScore = evaluatePosition(board, r, c, WHITE);
           let playerScore = evaluatePosition(board, r, c, BLACK);
-          let score = aiScore * 1.5 + playerScore;
+          
+          // 给靠近中心的位置一点额外分数，避免AI在边缘乱下
+          let dist = Math.max(Math.abs(r - center), Math.abs(c - center));
+          let centerBonus = (BOARD_SIZE - dist) * 0.1;
+          
+          let score = aiScore * 1.5 + playerScore + centerBonus;
           if (score > 0) {
             moves.push({ r, c, score, aiScore, playerScore });
           }
@@ -260,8 +277,25 @@ function generateCandidates(board) {
       }
     }
   }
+  
+  // 关键剪枝：如果当前方有必胜步，或者对手有必胜步需要拦截
+  if (isMaximizing !== null) {
+    // 1. 发现自己有必胜步（连五），直接返回这一步
+    for (let m of moves) {
+      let myScore = isMaximizing ? m.aiScore : m.playerScore;
+      if (myScore >= 100000) return [m];
+    }
+    // 2. 发现对手有必胜步（连五），必须拦截，返回所有拦截步
+    let forcedBlocks = [];
+    for (let m of moves) {
+      let oppScore = isMaximizing ? m.playerScore : m.aiScore;
+      if (oppScore >= 100000) forcedBlocks.push(m);
+    }
+    if (forcedBlocks.length > 0) return forcedBlocks;
+  }
+  
   moves.sort((a, b) => b.score - a.score);
-  return moves.slice(0, 10); // Top 10 moves for speed
+  return moves.slice(0, maxCandidates);
 }
 
 function hasAdjacent(board, r, c) {
@@ -277,13 +311,13 @@ function hasAdjacent(board, r, c) {
   return false;
 }
 
-function evaluateBoardState(board) {
+function evaluateBoardState(board, maxCandidates = 10) {
   let aiTotal = 0;
   let playerTotal = 0;
   
   // To avoid evaluating the whole board which is slow,
-  // we just evaluate the top 15 most interesting empty cells
-  let candidates = generateCandidates(board);
+  // we just evaluate the top interesting empty cells
+  let candidates = generateCandidates(board, maxCandidates, null);
   
   for (let move of candidates) {
     aiTotal += move.aiScore;
