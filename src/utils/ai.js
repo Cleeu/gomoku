@@ -26,11 +26,14 @@ function evaluatePosition(board, r, c, role) {
         count++;
       } else if (board[i][j] === EMPTY) {
         empty1++;
+        // 限制只看一个空格，避免过度计算不相关的远端空位
         break;
       } else {
         blocked1 = true;
         break;
       }
+      // 如果已经连了5个就不需要继续往外看了，稍微优化性能
+      if (count >= 5) break; 
       i += d[0];
       j += d[1];
     }
@@ -49,6 +52,7 @@ function evaluatePosition(board, r, c, role) {
         blocked2 = true;
         break;
       }
+      if (count >= 5) break;
       i -= d[0];
       j -= d[1];
     }
@@ -137,19 +141,18 @@ export function getBestMove(board, difficulty) {
   }
 
   if (difficulty === 'nightmare' && bestMoves.length > 0) {
-    // 动态调整噩梦深度，开局（棋子少于4个）时不需要深搜
-    let depth = pieceCount <= 4 ? 1 : 3;
-    return getAdvancedMove(board, WHITE, depth, 10);
+    let depth = pieceCount <= 4 ? 2 : 3;
+    return getAdvancedMove(board, WHITE, depth, 6);
   } else if (difficulty === 'hell' && bestMoves.length > 0) {
-    // 动态调整地狱深度，根据用户建议：前4步深度2，5-10步深度4，10步后全开（深度5）
-    let depth = 2;
+    // 恢复地狱难度的深度：利用内存池彻底解决内存飙升导致浏览器崩溃的问题
+    let depth = 3;
     let candidates = 8;
-    if (pieceCount > 4 && pieceCount <= 10) {
+    if (pieceCount > 4 && pieceCount <= 12) {
       depth = 4;
       candidates = 10;
-    } else if (pieceCount > 10) {
-      depth = 5;
-      candidates = 12;
+    } else if (pieceCount > 12) {
+      depth = 5; 
+      candidates = 10;
     }
     return getAdvancedMove(board, WHITE, depth, candidates);
   }
@@ -191,29 +194,29 @@ function getAdvancedMove(board, role, depth, maxCandidates) {
   let beta = Infinity;
 
   // 1. Generate top candidate moves using heuristic
-  let candidates = generateCandidates(board, maxCandidates, true);
+  let candidates = generateCandidates(board, depth, maxCandidates, true);
   
   if (candidates.length === 0) return null;
   
   // If there is an immediate win, take it immediately
   if (candidates.length === 1 && candidates[0].aiScore >= 100000) {
-    return candidates[0];
+    return { r: candidates[0].r, c: candidates[0].c };
   }
 
   // 2. Run minimax with depth
   for (let move of candidates) {
     board[move.r][move.c] = role;
-    let score = minimax(board, depth, alpha, beta, false, move.r, move.c, maxCandidates);
+    let score = minimax(board, depth - 1, alpha, beta, false, move.r, move.c, maxCandidates);
     board[move.r][move.c] = EMPTY;
     
     if (score > bestScore) {
       bestScore = score;
-      bestMove = move;
+      bestMove = { r: move.r, c: move.c };
     }
     alpha = Math.max(alpha, score);
   }
   
-  return bestMove || candidates[0];
+  return bestMove || { r: candidates[0].r, c: candidates[0].c };
 }
 
 function minimax(board, depth, alpha, beta, isMaximizing, lastR, lastC, maxCandidates) {
@@ -223,10 +226,12 @@ function minimax(board, depth, alpha, beta, isMaximizing, lastR, lastC, maxCandi
   }
   
   if (depth === 0) {
-    return evaluateBoardState(board, maxCandidates);
+    return evaluateBoardState(board);
   }
 
-  let candidates = generateCandidates(board, maxCandidates, isMaximizing);
+  // 限制更深层级的搜索分支数，防止指数爆炸
+  let currentCandidates = depth <= 2 ? Math.min(maxCandidates, 5) : maxCandidates;
+  let candidates = generateCandidates(board, depth, currentCandidates, isMaximizing);
   if (candidates.length === 0) return 0; // Draw
 
   if (isMaximizing) {
@@ -254,8 +259,15 @@ function minimax(board, depth, alpha, beta, isMaximizing, lastR, lastC, maxCandi
   }
 }
 
-function generateCandidates(board, maxCandidates = 10, isMaximizing = null) {
-  let moves = [];
+// 全局预分配对象池，避免在极小化极大算法的深搜中产生大量临时对象导致内存溢出 (OOM) 和 GC 卡顿
+const MAX_DEPTH = 10;
+const candidatePool = Array.from({ length: MAX_DEPTH + 1 }, () => 
+  Array.from({ length: 225 }, () => ({ r: 0, c: 0, score: 0, aiScore: 0, playerScore: 0 }))
+);
+
+function generateCandidates(board, depthLevel, maxCandidates = 10, isMaximizing = null) {
+  let moves = candidatePool[depthLevel];
+  let count = 0;
   let center = Math.floor(BOARD_SIZE / 2);
   
   for (let r = 0; r < BOARD_SIZE; r++) {
@@ -271,7 +283,12 @@ function generateCandidates(board, maxCandidates = 10, isMaximizing = null) {
           
           let score = aiScore * 1.5 + playerScore + centerBonus;
           if (score > 0) {
-            moves.push({ r, c, score, aiScore, playerScore });
+            let move = moves[count++];
+            move.r = r;
+            move.c = c;
+            move.score = score;
+            move.aiScore = aiScore;
+            move.playerScore = playerScore;
           }
         }
       }
@@ -281,21 +298,22 @@ function generateCandidates(board, maxCandidates = 10, isMaximizing = null) {
   // 关键剪枝：如果当前方有必胜步，或者对手有必胜步需要拦截
   if (isMaximizing !== null) {
     // 1. 发现自己有必胜步（连五），直接返回这一步
-    for (let m of moves) {
-      let myScore = isMaximizing ? m.aiScore : m.playerScore;
-      if (myScore >= 100000) return [m];
+    for (let i = 0; i < count; i++) {
+      let myScore = isMaximizing ? moves[i].aiScore : moves[i].playerScore;
+      if (myScore >= 100000) return [moves[i]];
     }
     // 2. 发现对手有必胜步（连五），必须拦截，返回所有拦截步
     let forcedBlocks = [];
-    for (let m of moves) {
-      let oppScore = isMaximizing ? m.playerScore : m.aiScore;
-      if (oppScore >= 100000) forcedBlocks.push(m);
+    for (let i = 0; i < count; i++) {
+      let oppScore = isMaximizing ? moves[i].playerScore : moves[i].aiScore;
+      if (oppScore >= 100000) forcedBlocks.push(moves[i]);
     }
     if (forcedBlocks.length > 0) return forcedBlocks;
   }
   
-  moves.sort((a, b) => b.score - a.score);
-  return moves.slice(0, maxCandidates);
+  let validMoves = moves.slice(0, count);
+  validMoves.sort((a, b) => b.score - a.score);
+  return validMoves.slice(0, maxCandidates);
 }
 
 function hasAdjacent(board, r, c) {
@@ -311,17 +329,20 @@ function hasAdjacent(board, r, c) {
   return false;
 }
 
-function evaluateBoardState(board, maxCandidates = 10) {
+function evaluateBoardState(board) {
   let aiTotal = 0;
   let playerTotal = 0;
   
-  // To avoid evaluating the whole board which is slow,
-  // we just evaluate the top interesting empty cells
-  let candidates = generateCandidates(board, maxCandidates, null);
-  
-  for (let move of candidates) {
-    aiTotal += move.aiScore;
-    playerTotal += move.playerScore;
+  // 极大地优化内存：直接计算评估分数，不再调用 generateCandidates 创建临时数组和对象
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      if (board[r][c] === EMPTY) {
+        if (hasAdjacent(board, r, c)) {
+          aiTotal += evaluatePosition(board, r, c, WHITE);
+          playerTotal += evaluatePosition(board, r, c, BLACK);
+        }
+      }
+    }
   }
   
   return aiTotal - playerTotal * 1.5; // Favor defensive play a bit

@@ -1,38 +1,58 @@
 <template>
   <div class="app-container">
-    <h1 class="title">五子棋 (Gobang)</h1>
+    <h4 class="title">五子棋 (Gobang)</h4>
     
-    <div class="controls">
-      <div class="difficulty-selector">
-        <label>难度选择: </label>
-        <select v-model="difficulty" :disabled="gameInProgress" class="select-box">
-          <option value="beginner">入门 (Beginner)</option>
-          <option value="easy">简单 (Easy)</option>
-          <option value="hard">困难 (Hard)</option>
-          <option value="nightmare">噩梦 (Nightmare)</option>
-          <option value="hell">地狱 (Hell)</option>
-        </select>
+    <div class="game-content">
+      <div class="board-section">
+        <Board 
+          :board="board" 
+          :last-move="lastMove"
+          @place-piece="handlePlayerMove" 
+        />
       </div>
-      
-      <button @click="resetGame" class="btn primary-btn">
-        {{ gameInProgress ? '重新开始' : '开始游戏' }}
-      </button>
-    </div>
 
-    <div class="status-panel">
-      <div v-if="winner" class="winner-message">
-        {{ winner === BLACK ? '你赢了！🎉' : 'AI 赢了！💻' }}
-      </div>
-      <div v-else class="turn-indicator">
-        当前回合: {{ currentPlayer === BLACK ? '玩家 (黑子)' : 'AI 思考中...' }}
+      <div class="info-section">
+        <div class="status-panel">
+          <div v-if="winner" class="winner-message">
+            {{ winner === BLACK ? '你赢了！🎉' : 'AI 赢了！💻' }}
+          </div>
+          <div v-else class="turn-indicator">
+            当前回合: {{ currentPlayer === BLACK ? '玩家 (黑子)' : 'AI 思考中...' }}
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="difficulty-buttons">
+            <button 
+              v-for="diff in [
+                { value: 'beginner', label: '入门' },
+                { value: 'easy', label: '简单' },
+                { value: 'hard', label: '困难' },
+                { value: 'nightmare', label: '噩梦' },
+                { value: 'hell', label: '地狱' }
+              ]" 
+              :key="diff.value"
+              :class="['diff-btn', { active: difficulty === diff.value }]"
+              :disabled="gameInProgress"
+              @click="difficulty = diff.value"
+            >
+              {{ diff.label }}
+            </button>
+          </div>
+          <div class="action-buttons">
+            <button v-if="!gameInProgress && !winner && !boardHasPieces" @click="startGame" class="btn primary-btn">
+              开始游戏
+            </button>
+            <button v-if="gameInProgress" @click="endGame" class="btn danger-btn">
+              结束游戏
+            </button>
+            <button v-if="winner || (!gameInProgress && boardHasPieces)" @click="resetGame" class="btn primary-btn">
+              重新开始
+            </button>
+          </div>
+        </div>
       </div>
     </div>
-
-    <Board 
-      :board="board" 
-      :last-move="lastMove"
-      @place-piece="handlePlayerMove" 
-    />
   </div>
 </template>
 
@@ -49,6 +69,23 @@ const difficulty = ref('easy');
 const lastMove = ref(null);
 const gameInProgress = ref(false);
 
+const boardHasPieces = computed(() => {
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      if (board[r][c] !== EMPTY) return true;
+    }
+  }
+  return false;
+});
+
+const startGame = () => {
+  gameInProgress.value = true;
+};
+
+const endGame = () => {
+  gameInProgress.value = false;
+};
+
 const resetGame = () => {
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
@@ -59,6 +96,18 @@ const resetGame = () => {
   winner.value = null;
   lastMove.value = null;
   gameInProgress.value = true;
+};
+
+const initBoard = () => {
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      board[r][c] = EMPTY;
+    }
+  }
+  currentPlayer.value = BLACK;
+  winner.value = null;
+  lastMove.value = null;
+  gameInProgress.value = false; // Initial state is not in progress
 };
 
 const makeMove = (r, c, role) => {
@@ -74,11 +123,7 @@ const makeMove = (r, c, role) => {
 };
 
 const handlePlayerMove = (r, c) => {
-  if (winner.value || board[r][c] !== EMPTY || currentPlayer.value !== BLACK) return;
-
-  if (!gameInProgress.value) {
-    gameInProgress.value = true;
-  }
+  if (!gameInProgress.value || winner.value || board[r][c] !== EMPTY || currentPlayer.value !== BLACK) return;
 
   const gameOver = makeMove(r, c, BLACK);
   
@@ -103,7 +148,7 @@ const handlePlayerMove = (r, c) => {
 };
 
 onMounted(() => {
-  resetGame();
+  initBoard();
 });
 </script>
 
@@ -127,46 +172,89 @@ body {
 }
 
 .app-container {
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   background: #34495e;
-  padding: 30px;
+  padding: 15px 40px;
   border-radius: 12px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-  max-width: 600px;
+  max-width: 900px;
   width: 100%;
 }
 
+.game-content {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 40px;
+  width: 100%;
+}
+
+.board-section {
+  flex: 0 0 auto;
+}
+
+.info-section {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-start;
+  flex: 1;
+  text-align: left;
+}
+
 .title {
+  line-height: 1.2;
   margin-top: 0;
+  margin-bottom: 15px;
   color: #ecf0f1;
   font-size: 2.5rem;
   text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+  text-align: center;
 }
 
 .controls {
   display: flex;
-  justify-content: center;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 20px;
   margin-bottom: 20px;
+  width: 100%;
 }
 
-.difficulty-selector {
-  font-size: 1.1rem;
+.difficulty-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.select-box {
-  padding: 8px 12px;
+.diff-btn {
+  padding: 6px 12px;
   border-radius: 6px;
   border: 1px solid #7f8c8d;
-  background-color: #ecf0f1;
-  font-size: 1rem;
+  background-color: transparent;
+  color: #ecf0f1;
+  font-size: 0.95rem;
   cursor: pointer;
+  transition: all 0.2s ease;
   outline: none;
 }
 
-.select-box:disabled {
-  opacity: 0.7;
+.diff-btn:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.diff-btn.active {
+  background-color: #3498db;
+  border-color: #3498db;
+  color: white;
+  font-weight: bold;
+}
+
+.diff-btn:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
@@ -195,6 +283,26 @@ body {
   transform: translateY(0);
 }
 
+.danger-btn {
+  background-color: #e74c3c;
+  color: white;
+}
+
+.danger-btn:hover {
+  background-color: #c0392b;
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+}
+
+.danger-btn:active {
+  transform: translateY(0);
+}
+
+.action-buttons {
+  display: flex;
+  gap: 15px;
+}
+
 .status-panel {
   margin-bottom: 20px;
   font-size: 1.5rem;
@@ -215,5 +323,26 @@ body {
   0% { transform: scale(1); }
   50% { transform: scale(1.05); }
   100% { transform: scale(1); }
+}
+
+@media (max-width: 768px) {
+  .game-content {
+    flex-direction: column;
+    align-items: center;
+  }
+  
+  .app-container {
+    padding: 20px;
+  }
+  
+  .info-section {
+    align-items: center;
+    text-align: center;
+    margin-top: 20px;
+  }
+  
+  .controls {
+    align-items: center;
+  }
 }
 </style>
